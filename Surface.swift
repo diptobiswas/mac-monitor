@@ -1,6 +1,7 @@
 import AppKit
 
 enum Action: Equatable {
+    case guardRefresh, guardInspect, guardRow(String), guardHistory, guardPrivacy, review(ReviewAction)
     case page(Page), back, settings, activity, pause, scan, speed, location, consumer(Int), device(Int), info
 }
 
@@ -23,7 +24,7 @@ struct Overview {
         let m=data.m, h=data.h, d=data.d, n=data.n
         let stale=data.age>6 && data.at != .distantPast
         let normal=signal.page == nil && signal.title=="Running smoothly"
-        status=paused ? "Paused" : stale ? "Updating" : normal ? "All systems normal" : signal.title
+        status=paused ? "Paused" : stale ? "Updating" : normal ? "Hardware normal" : signal.title
         caution=paused || stale || signal.warning || (signal.page == nil && !normal)
         model=h.charge == nil ? "Mac":m.chip == "Apple M1 Pro" ? "MacBook Pro":"MacBook"
         foot=paused || stale ? (data.at == .distantPast ? "—":"As of "+clockText(data.at)) : "Live  ·  1s"
@@ -84,6 +85,18 @@ final class Surface:NSView {
     private let menuOrder:[Page] = [.cpu,.memory,.disk,.battery,.network,.devices]
     var page:Page?
     var data = Snapshot()
+    var security = GuardState()
+    var reviewPage: ReviewPage? {
+        didSet {
+            if (reviewPage?.allowsDrop == true) != (oldValue?.allowsDrop == true) {
+                if reviewPage?.allowsDrop == true { registerForDraggedTypes([.fileURL]) }
+                else { unregisterDraggedTypes() }
+            }
+        }
+    }
+    var reviewDirty = false
+    var securityWasStale = true
+    private var previousBadge = ""
     private var overview:Overview?
     var paused=false, quiet=false, low=10, scanning=false, testing=false
     var analysis:Analysis?
@@ -98,6 +111,7 @@ final class Surface:NSView {
     static func height(_ page:Page?,_ count:Int=0) -> CGFloat {
         switch page {
         case nil:return 462
+        case .security:return guardHeight(count)
         case .cpu,.memory,.battery:return 494
         case .disk:return 473
         case .network:return 420
@@ -129,6 +143,20 @@ final class Surface:NSView {
         addTrackingArea(NSTrackingArea(rect:.zero,options:[.inVisibleRect,.activeAlways,.mouseMoved,.mouseEnteredAndExited],owner:self))
     }
     required init?(coder:NSCoder){fatalError()}
+    private func droppedApp(_ source:NSDraggingInfo) -> URL? {
+        guard page == .security, reviewPage?.allowsDrop == true, !paused, !security.busy,
+              let urls = source.draggingPasteboard.readObjects(forClasses:[NSURL.self],
+                  options:[.urlReadingFileURLsOnly:true]) as? [URL], GuardReview.accepts(urls) else { return nil }
+        return urls.first
+    }
+    override func draggingEntered(_ source:NSDraggingInfo) -> NSDragOperation {
+        droppedApp(source) == nil ? [] : .copy
+    }
+    override func performDragOperation(_ source:NSDraggingInfo) -> Bool {
+        guard let url = droppedApp(source) else { return false }
+        act?(.review(.inspect(url)))
+        return true
+    }
     // The glass compositor stays with AppKit. Each live part gets a small SDR,
     // native-resolution image so QuartzCore can retain the rest unchanged.
     private enum Tile:CaseIterable {
@@ -213,7 +241,8 @@ final class Surface:NSView {
             }
             let old=painted
             let full=old == nil || layer.contentsScale != scale
-            if full || paintedHover != hoveredButton || old?.model != v.model || old?.status != v.status || old?.paused != v.paused ||
+            let badge = security.badge + security.level.rawValue
+            if full || badge != previousBadge || paintedHover != hoveredButton || old?.model != v.model || old?.status != v.status || old?.paused != v.paused ||
                old?.chip != v.chip || old?.memory.caption != v.memory.caption ||
                old?.caution != v.caution || old?.network != v.network || old?.devices != v.devices || old?.foot != v.foot {
                 paint(layer,bounds,scale) {
@@ -241,6 +270,7 @@ final class Surface:NSView {
                 default:paint(part,tile.frame,scale) {drawTile(tile,v)}
                 }
             }
+            previousBadge=badge
             painted=v
             paintedHover=hoveredButton
         }
@@ -274,7 +304,9 @@ final class Surface:NSView {
                 b.focusRingType = .none; b.setButtonType(.momentaryChange)
                 buttons.append(b);addSubview(b)
             }
-            let b=buttons[index]; b.command=command
+            let b=buttons[index]
+            if page == .security && b.command != command && window?.firstResponder === b { window?.makeFirstResponder(nil) }
+            b.command=command
             if b.frame != frame { b.frame=frame }
             b.describe(title,tip,command == .page(page ?? .cpu) && page != nil)
             index+=1
@@ -289,14 +321,15 @@ final class Surface:NSView {
             for (i,p) in menuOrder.enumerated() {
                 add(.page(p),tileFrame(i),tileLabel(p,next))
             }
-            add(.activity,R(x:9,y:421,width:158,height:32),"Open Activity Monitor")
+            add(.activity,R(x:9,y:421,width:134,height:32),"Open Activity Monitor")
+            add(.page(.security),Self.guardBadge,"Security, " + (paused ? "paused" : security.headline), security.message)
             add(.pause,R(x:274,y:15,width:34,height:34),paused ? "Resume":"Pause",paused ? "Resume monitoring":"Pause monitoring")
             add(.settings,R(x:310,y:15,width:34,height:34),"Settings and Quit")
             accessibilitySummary=paused ? "Paused":status.title+" "+status.note
         } else if let page {
             overview=nil
             needsDisplay=true
-            add(.back,R(x:10,y:9,width:34,height:34),"Close detail")
+            add(.back,R(x:10,y:9,width:34,height:34),reviewPage?.backLabel ?? "Close detail")
             switch page {
             case .cpu,.memory,.battery:
                 let summary:String
@@ -320,6 +353,7 @@ final class Surface:NSView {
                 accessibilitySummary="\(d.name), \(bytes(d.free)) free of \(bytes(d.total)). \(bytes(d.important)) available for important usage. SSD \(temp(h.ssdTemp)). Wear \(percent(h.wear.map(Double.init)))."
                 add(.info,R(x:12,y:50,width:336,height:145),accessibilitySummary,"Available for important use can include space macOS expects to reclaim.")
                 add(.scan,R(x:201,y:276,width:141,height:32),scanning ? "Cancel analysis":"Choose folders to analyze")
+            case .security: buildSecurity(add)
             case .devices:
                 accessibilitySummary="\(d.devices.count) connected devices"
                 for (i,device) in d.devices.enumerated() {
@@ -336,6 +370,7 @@ final class Surface:NSView {
         case .memory,.disk,.battery: return Overview.gauges[i-1]
         case .network: return Overview.networkRow
         case .devices: return Overview.deviceRow
+        case .security: return Self.guardBadge
         }
     }
     private func tileLabel(_ page:Page,_ v:Overview)->String {
@@ -348,6 +383,7 @@ final class Surface:NSView {
         case .cpu:return "CPU, "+v.load+", "+h.thermal+(h.cpuTemp == nil ? "" : "   ·   "+temp(h.cpuTemp))
         case .battery:return "Battery, "+v.battery.value+", "+h.power
         case .network:return v.network+", "+v.down+", "+v.up
+        case .security:return "Security, " + security.headline
         case .devices:return "Devices, "+String(d.devices.count)+", "+(d.devices.first?.name ?? "None connected")
         }
     }
@@ -370,18 +406,20 @@ final class Surface:NSView {
         if let r=hoveredButton { box(r,tint,12) }
     }
     override func draw(_ dirtyRect:NSRect) {
+        if page == .security { drawReviewBacking() }
         drawHover()
         if let page {
-            box(R(x:12,y:11,width:30,height:30),tint,15)
+            box(R(x:12,y:11,width:30,height:30),page == .security ? reviewControl : tint,15)
             sf("chevron.left",19,18,16,ink)
             let title=page == .cpu ? data.m.chip : page == .disk ? data.d.name : page == .devices ? "Connected Devices":page.title
-            label(title,52,16,256,15,ink,.semibold,.center)
-            if paused {sf("pause.fill",318,19,14,muted)}
+            label(reviewPage?.title ?? title,52,16,256,15,ink,.semibold,.center)
+            if paused && reviewPage == nil {sf("pause.fill",318,19,14,muted)}
             switch page {
             case .cpu,.battery,.memory: drawStats(page)
             case .network: drawNetwork()
             case .disk: drawDisk()
             case .devices: drawDevices()
+            case .security: drawSecurity()
             }
         } else { drawOverview() }
     }
@@ -416,7 +454,8 @@ final class Surface:NSView {
         line(416)
         label("Activity Monitor",20,430,122,13,ink)
         sf("arrow.up.right",122,432,12,sub)
-        label(v.foot,153,431,188,12,sub,.regular,.right)
+        drawGuardBadge()
+        label(v.foot,252,431,89,12,sub,.regular,.right)
     }
     private func drawTile(_ tile:Tile,_ v:Overview) {
         func gauge(_ g:Overview.Gauge,_ start:Color,_ end:Color,_ name:String) {

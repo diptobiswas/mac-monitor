@@ -23,12 +23,12 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>MacMonitor</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Heart.icns</string>
-<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleVersion</key><string>11</string>
 <key>LSEnvironment</key><dict>
     <key>MallocSpaceEfficient</key><string>1</string>
     <key>MallocMaxMagazines</key><string>1</string>
 </dict>
-<key>CFBundleShortVersionString</key><string>1.0</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><true/>
 <key>NSLocationUsageDescription</key><string>Show your Wi-Fi network name and security details in Mac Monitor.</string>

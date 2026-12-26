@@ -36,8 +36,15 @@ func testNetwork() {
     }
     precondition(baseline.name != "Checking…")
     if !baseline.interface.isEmpty {
-        Thread.sleep(forTimeInterval: 0.25)
-        let live = reader.read(detail: false)
+        // A path update can reset counters even when the interface name
+        // stays the same. Require a stable sample pair before checking rates.
+        var live = baseline
+        for _ in 0..<8 {
+            baseline = live
+            Thread.sleep(forTimeInterval: 0.25)
+            live = reader.read(detail: false)
+            if baseline.since == live.since || baseline.interface != live.interface { break }
+        }
         if baseline.interface == live.interface {
             precondition(live.down?.isFinite == true && live.up?.isFinite == true)
             precondition(live.since == baseline.since)

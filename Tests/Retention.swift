@@ -2,9 +2,10 @@ import AppKit
 
 func verifyRetention(_ app: App) {
     app.checkingPanel = true
+    app.security = guardFixture()
     app.listen()
     app.configure()
-    let target: [Page?] = [nil,.cpu,.memory,.battery,.disk,.network,.devices,nil]
+    let target: [Page?] = [nil,.cpu,.memory,.battery,.disk,.network,.devices,.security,nil]
     var index = 0, round = 1, samples = 0
     let limit = Int(CommandLine.arguments.last ?? "") ?? 2
     func measure(_ label: String, budget: Bool=false) {

@@ -22,6 +22,11 @@ final class App:NSObject,NSApplicationDelegate {
     var opened:Bool {primary != nil || remote != nil}
     var page:Page?
     var current=Snapshot()
+    var security = GuardState()
+    var review = GuardReview()
+    var inspectionOrigin: GuardReview?
+    var holdReview = false
+    var watch: GuardWatch?
     var paused=false, sleeping=false, modal=false
     var panelPreferences: PanelPreferences?
     var quiet:Bool {panelPreferences?.quiet ?? defaults.bool(forKey:"quiet")}
@@ -39,7 +44,7 @@ final class App:NSObject,NSApplicationDelegate {
 
     // A 16 pt template drawn at the display's native scale avoids loading a
     // symbol catalogue and font caches just to show the resident ECG trace.
-    static func menuImage(paused: Bool) -> NSImage {
+    static func menuImage(paused: Bool, review: Bool = false) -> NSImage {
         let icon = NSImage(size:NSSize(width:16,height:16), flipped:true) { _ in
             NSColor.black.setStroke()
             if paused {
@@ -64,6 +69,10 @@ final class App:NSObject,NSApplicationDelegate {
                     pulse.line(to:CGPoint(x:x,y:y))
                 }
                 pulse.stroke()
+                if review {
+                    NSColor.black.setFill()
+                    NSBezierPath(ovalIn:NSRect(x:11.5,y:0.5,width:4,height:4)).fill()
+                }
             }
             return true
         }
@@ -82,9 +91,12 @@ final class App:NSObject,NSApplicationDelegate {
             return
         }
         #if VERIFY
+        if CommandLine.arguments.contains("--verify-security") { verifyGuardWatch(); return }
+        if CommandLine.arguments.contains("--verify-glass") { verifyReviewGlass(self); return }
         if CommandLine.arguments.contains("--retention") { verifyRetention(self); return }
         if CommandLine.arguments.contains("--verify") { verify(self);return }
         #endif
+        if defaults.bool(forKey:"notify.security") { UNUserNotificationCenter.current().delegate = self }
         let status=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item=status
         let b=status.button!
@@ -100,10 +112,10 @@ final class App:NSObject,NSApplicationDelegate {
             workspace.addObserver(forName:name,object:nil,queue:.main){ [weak self] _ in self?.monitor.event(storage:true) }
         }
         workspace.addObserver(forName:NSWorkspace.willSleepNotification,object:nil,queue:.main){[weak self] _ in
-            self?.sleeping=true;self?.dismiss();self?.cancelJobs()
+            self?.watch?.setActive(false);self?.sleeping=true;self?.dismiss();self?.cancelJobs()
         }
         workspace.addObserver(forName:NSWorkspace.didWakeNotification,object:nil,queue:.main){[weak self] _ in
-            self?.sleeping=false;self?.configure()
+            self?.sleeping=false;self?.watch?.setActive(self?.paused == false);self?.configure()
         }
         workspace.addObserver(forName:NSWorkspace.activeSpaceDidChangeNotification,object:nil,queue:.main){[weak self] _ in self?.dismiss()}
         NotificationCenter.default.addObserver(forName:NSApplication.didChangeScreenParametersNotification,object:nil,queue:.main){[weak self] _ in self?.dismiss()}
@@ -118,6 +130,9 @@ final class App:NSObject,NSApplicationDelegate {
         pressure=DispatchSource.makeMemoryPressureSource(eventMask:[.warning,.critical,.normal],queue:.main)
         pressure?.setEventHandler { [weak self] in releaseIcons(); self?.monitor.event() }
         pressure?.resume()
+        watch = GuardWatch(defaults: defaults) { [weak self] in self?.securityUpdate($0) }
+        monitor.pathChanged = { [weak self] in self?.watch?.event() }
+        watch?.setActive(true)
         listen()
         configure()
         if CommandLine.arguments.contains("--pin") {
@@ -179,6 +194,7 @@ final class App:NSObject,NSApplicationDelegate {
             item?.button?.highlight(true)
             globalMonitor=NSEvent.addGlobalMonitorForEvents(matching:[.leftMouseDown,.rightMouseDown,.otherMouseDown]){[weak self] _ in
                 guard let self, !self.modal, !self.pinnedOpen else {return}
+                if self.page == .security && (self.holdReview || self.review.screen == .picker) { return }
                 if let anchor=self.menuAnchor, anchor.contains(NSEvent.mouseLocation) {return}
                 self.dismiss()
             }
@@ -186,7 +202,7 @@ final class App:NSObject,NSApplicationDelegate {
                 guard let self, !self.modal else{return event}
                 if event.type == .keyDown {
                     if event.keyCode==53 || (event.keyCode==123 && self.page != nil) {
-                        if self.page != nil {self.select(nil)} else {self.dismiss()}
+                        if self.page != nil {self.goBack()} else {self.dismiss()}
                         return nil
                     }
                     if event.keyCode==48 {
@@ -219,7 +235,11 @@ final class App:NSObject,NSApplicationDelegate {
         let frame=screen.visibleFrame
         let x = pinnedOpen ? frame.minX+Surface.width/2+12 : (origin?.midX ?? frame.maxX-60)
         let anchor=CGPoint(x:x,y:origin?.minY ?? frame.maxY)
-        let height=Surface.height(page,current.d.devices.count)
+        var sheet = page == .security ? ReviewPage.make(review,security,paused,pinnedOpen ? nil : holdReview) : nil
+        if inspectionOrigin != nil { sheet?.backLabel = "Back to review" }
+        primary?.surface.reviewPage = sheet
+        primary?.surface.reviewDirty = true
+        let height=sheet?.height ?? Surface.height(page,page == .security ? security.rows.count : current.d.devices.count)
         let placement=Placement(usable:frame,anchor:anchor,height:height)
         primary?.place(placement.frame,height,reset:reset)
     }
@@ -227,6 +247,9 @@ final class App:NSObject,NSApplicationDelegate {
         guard target != page else {return}
         os_signpost(.begin,log:log,name:"Select")
         primary?.makeFirstResponder(nil)
+        review = GuardReview()
+        inspectionOrigin = nil
+        holdReview = false
         page=target
         if target == nil {releaseIcons()}
         layout(reset:true); refresh()
@@ -245,7 +268,7 @@ final class App:NSObject,NSApplicationDelegate {
         if let globalMonitor {NSEvent.removeMonitor(globalMonitor);self.globalMonitor=nil}
         if let localMonitor {NSEvent.removeMonitor(localMonitor);self.localMonitor=nil}
         primary?.orderOut(nil)
-        primary=nil;page=nil
+        primary=nil;page=nil;review=GuardReview();holdReview=false;inspectionOrigin=nil
         item?.button?.highlight(false)
         releaseIcons(); configure()
         // Release freed panel backing allocations after the closing event drains.
@@ -258,7 +281,17 @@ final class App:NSObject,NSApplicationDelegate {
         if remote != nil {sendFrame();return}
         if let panel=primary {
             let v=panel.surface
-            v.data=current;v.page=page;v.paused=paused;v.low=low;v.quiet=quiet
+            v.data=current
+            if page == .security && !v.reviewDirty {
+                if v.paused != paused || v.securityWasStale != security.stale {
+                    review.confirmation = nil
+                    layout(reset:false)
+                } else if v.page == page && v.security == security { return }
+            }
+            v.reviewDirty = false
+            v.security=security
+            v.securityWasStale=security.stale
+            v.page=page;v.paused=paused;v.low=low;v.quiet=quiet
             v.analysis=analysis;v.scanning=scanning;v.testing=testing;v.speedResult=speedResult
             v.rebuild()
         }
@@ -295,8 +328,9 @@ final class App:NSObject,NSApplicationDelegate {
     }
     func perform(_ action:Action){
         switch action {
+        case .guardRefresh,.guardInspect,.guardRow,.guardHistory,.guardPrivacy,.review: guardAction(action)
         case .page(let p):select(page == p ? nil:p)
-        case .back:select(nil)
+        case .back:goBack()
         case .settings:settings()
         case .activity:
             if let url=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"com.apple.ActivityMonitor"){NSWorkspace.shared.open(url);dismiss()}
@@ -304,7 +338,9 @@ final class App:NSObject,NSApplicationDelegate {
             if let parentLink {parentLink.send(.pause);return}
             paused.toggle()
             if paused {cancelJobs()}
-            item?.button?.image=Self.menuImage(paused:paused)
+            watch?.setActive(!paused && !sleeping)
+            item?.button?.image=Self.menuImage(paused:paused,review:security.level.needsReview || security.failed)
+            item?.button?.toolTip = paused ? "Mac Monitor paused" : "Mac Monitor · Security · " + security.headline
             configure();refresh()
         case .speed:
             if testing {
@@ -341,6 +377,7 @@ final class App:NSObject,NSApplicationDelegate {
             if let url=d.url {NSWorkspace.shared.open(url);dismiss()}
             else {_=confirm(d.name,d.kind+"  ·  "+percent(d.charge.map(Double.init)))}
         case .info:
+            if page == .security { guardAction(.info); return }
             if page == nil {
                 let state=current.status(lowSpace:low)
                 _=confirm(paused ? "Monitoring paused":state.title, state.note+"\n\nMac Monitor tracks thermal and memory pressure, battery and free space. Storage alerts begin below \(low)% free. CPU and network history samples every five seconds when closed unless paused.")
@@ -370,7 +407,7 @@ final class App:NSObject,NSApplicationDelegate {
         for n in [5,10,15,20] {add("\(n)% free","low.\(n)",low==n)}
         menu.addItem(.separator())
         menu.addItem(withTitle:"Notifications",action:nil,keyEquivalent:"")
-        for (p,t) in [(Page.cpu,"Thermal pressure"),(.memory,"Memory pressure"),(.disk,"Low space or SSD warning"),(.battery,"Low battery")]{
+        for (p,t) in [(Page.cpu,"Thermal pressure"),(.memory,"Memory pressure"),(.disk,"Low space or SSD warning"),(.battery,"Low battery"),(.security,"Security review")]{
             let code="notify."+p.rawValue;add(t,code,defaults.bool(forKey:code))
         }
         menu.addItem(.separator())
@@ -405,7 +442,10 @@ final class App:NSObject,NSApplicationDelegate {
                 else {
                     UNUserNotificationCenter.current().requestAuthorization(options:[.alert]){ ok,_ in
                         DispatchQueue.main.async {
-                            if ok {self.defaults.set(true,forKey:code)}
+                            if ok {
+                                self.defaults.set(true,forKey:code)
+                                if code == "notify.security" { UNUserNotificationCenter.current().delegate = self }
+                            }
                             else { _=self.confirm("Notifications disabled","Allow Mac Monitor notifications in System Settings to enable this alert.") }
                         }
                     }
@@ -414,8 +454,9 @@ final class App:NSObject,NSApplicationDelegate {
         }
         configure();refresh()
     }
-    func applicationWillTerminate(_ notification:Notification){closePanel();cancelJobs()}
+    func applicationWillTerminate(_ notification:Notification){watch?.setActive(false);closePanel();cancelJobs()}
 }
+if CommandLine.arguments.dropFirst().first == "--security-worker" { GuardReport.worker() }
 let app=NSApplication.shared
 let delegate=App()
 app.delegate=delegate

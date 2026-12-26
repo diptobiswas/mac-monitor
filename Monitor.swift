@@ -2,7 +2,7 @@ import AppKit
 import IOKit.ps
 
 enum Page: String, CaseIterable, Codable {
-    case disk, memory, battery, cpu, network, devices
+    case disk, memory, battery, cpu, network, devices, security
     var title: String {
         switch self {
         case .disk: return "Storage"
@@ -18,6 +18,7 @@ enum Page: String, CaseIterable, Codable {
         case .cpu: return "cpu"
         case .network: return "wifi"
         case .devices: return "externaldrive.fill"
+        case .security: return "shield.lefthalf.filled"
         }
     }
 }
@@ -80,7 +81,10 @@ final class Monitor {
     private lazy var metrics = MetricsReader()
     private lazy var storage = StorageReader()
     private lazy var hardware = HardwareReader()
-    private lazy var network = NetworkReader()
+    var pathChanged: (() -> Void)?
+    private lazy var network = NetworkReader { [weak self] in
+        DispatchQueue.main.async { [weak self] in self?.pathChanged?() }
+    }
     private var timer: DispatchSourceTimer?
     private var busyStart: Double?
     private var sample = Snapshot()

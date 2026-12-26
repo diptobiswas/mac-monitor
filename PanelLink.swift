@@ -4,6 +4,7 @@ import Darwin
 // Anonymous pipes only. No listener, files, shared defaults payload or persistent logs.
 // Close the renderer when its parent exits, even if a modal panel was displayed.
 enum PanelRequest: Codable {
+    case guardJob(GuardIntent)
     case page(Page?), pause, setting(String), speed(Bool), folders([URL]), quit, closed
     #if VERIFY
     case proof(Page?, Double, Int, Int)
@@ -12,6 +13,7 @@ enum PanelRequest: Codable {
 
 enum PanelFrame: Codable {
     case start(NSRect, Bool, Bool)
+    case security(GuardState), showSecurity, reviewRejected
     case update(PanelSample, PanelPreferences, Bool, Bool, Bool, String?, FolderSizes?)
     case dismiss
     #if VERIFY
@@ -196,6 +198,7 @@ extension App {
         link.receive = { [weak self, weak link] request in
             guard let self, let link, self.remote === link else {return}
             switch request {
+            case .guardJob(let job): self.securityIntent(job)
             case .closed: self.closePanel()
             case .quit: self.cancelJobs(); NSApp.terminate(nil)
             case .page(let p):
@@ -222,6 +225,7 @@ extension App {
         item?.button?.highlight(true)
         link.listen()
         link.send(.start(anchor,settings,pinned))
+        link.send(.security(security))
         if paused || settings {sendFrame()}
         configure()
     }
@@ -259,6 +263,9 @@ extension App {
             menuAnchor = anchor
             menuOnly = menu
             pinnedOpen = pinned
+        case .showSecurity: select(.security)
+        case .security(let value): securityUpdate(value)
+        case .reviewRejected: reviewRejected()
         case .dismiss: exit(0)
         case .update(let update, let preferences, let isPaused, let isScanning, let isTesting, let result, let sizes):
             let count = current.d.devices.count

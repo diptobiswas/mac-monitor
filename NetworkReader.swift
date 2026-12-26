@@ -99,9 +99,10 @@ final class NetworkReader {
     private var buffer = [UInt8](repeating: 0, count: 16_384)
     private let wireless = WirelessDetails()
 
-    init() {
+    init(changed: (() -> Void)? = nil) {
         monitor.pathUpdateHandler = { [weak self] path in
             self?.route = MonitorRoute(path)
+            if let self, self.generation > 0 { changed?() }
             self?.generation &+= 1
         }
         monitor.start(queue: routeQueue)
@@ -167,19 +168,48 @@ final class NetworkReader {
 
 }
 
+// A synchronous CoreWLAN call can stall inside the system Wi-Fi service.
+// Only consume its value after the completion barrier. A caller can leave
+// immediately without blocking the renderer pipe or unrelated security work.
+final class WirelessRead<Value> {
+    private let done = DispatchGroup()
+    private var value:Value?
+    init(_ read:@escaping () -> Value) {
+        DispatchQueue.global(qos:.utility).async(group:done) { self.value = read() }
+    }
+    func result(until deadline:DispatchTime) -> Value? {
+        guard done.wait(timeout:deadline) == .success else { return nil }
+        return value
+    }
+}
+
 final class WirelessDetails {
     private var wifi: (time: Double, data: Traffic)?
-    func reset() { wifi=nil }
+    private var pending: WirelessRead<Traffic>?
+    private var requestedAt: Double = 0
+    private var requestedRoute: (String,Date)?
+    func reset() { wifi=nil; requestedRoute=nil }
     func apply(to result:inout Traffic) {
         guard result.name == "Wi-Fi" else { reset(); return }
         let now=ProcessInfo.processInfo.systemUptime
         if let previous=wifi, previous.data.interface != result.interface ||
             previous.data.since != result.since || now-previous.time >= 5 { reset() }
         if wifi == nil {
-            var details=wirelessInfo(result.interface)
+            // One outstanding request even across route resets. Discard late
+            // metadata instead of attaching it to another connection.
+            if pending == nil {
+                let name = result.interface
+                requestedAt = now
+                requestedRoute = (name,result.since)
+                pending = WirelessRead { Self.wirelessInfo(name) }
+            }
+            guard var details = pending?.result(until:.now() + .milliseconds(35)) else { return }
+            pending = nil
+            guard let route = requestedRoute, route.0 == result.interface, route.1 == result.since,
+                  now - requestedAt < 5 else { return }
             details.since=result.since
             details.interface=result.interface
-            wifi=(now,details)
+            wifi=(requestedAt,details)
         }
         result.ssid = wifi?.data.ssid
         result.security = wifi?.data.security
@@ -188,7 +218,7 @@ final class WirelessDetails {
         result.link = wifi?.data.link
     }
 
-    private func wirelessInfo(_ name: String) -> Traffic {
+    private static func wirelessInfo(_ name: String) -> Traffic {
         var info = Traffic()
         guard let device = CWWiFiClient.shared().interface(withName: name) else { return info }
         info.ssid = device.ssid()

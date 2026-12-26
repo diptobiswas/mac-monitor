@@ -1,5 +1,11 @@
 # How much does the monitor use?
 
+## Version 1.1.0 · Build 11
+
+After opening and closing the dashboard, the installed development-signed build used **10.52 MB** median physical memory on the M1 Pro below. This was a 30-second sample with 31 observations and no dashboard or security worker running. The temporary security worker adds memory while checks run. The public ad hoc build and its peak during a check haven’t been benchmarked here.
+
+## Earlier dashboard comparison · Builds 5 and 6
+
 On a 10-core M1 Pro with 16 GiB running macOS 27.2.1, the two open-dashboard runs had median footprints of **21.94 and 25.43 MB**. Those figures are 61–66% below the previous build and 59–64% below an earlier measurement of CleanMyMac Menu. These are observations on a working Mac. Workload, display, memory pressure, OS and app settings can all change the result.
 
 | State | Product | Median MB | p95 MB | Peak MB | Mean CPU | Interrupt wakeups/s |

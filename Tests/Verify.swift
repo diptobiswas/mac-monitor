@@ -1,6 +1,6 @@
 import AppKit
 
-private func save(_ v:Surface,_ name:String) {
+func save(_ v:Surface,_ name:String) {
     let b = v.bitmapImageRepForCachingDisplay(in:v.bounds)!
     // Offscreen AppKit captures omit the WindowServer backdrop. Check contrast
     // on both neutral system backgrounds, then inspect real glass on the Mac.
@@ -25,6 +25,8 @@ func verify(_ a:App) {
     a.simulated=true
     testStorage()
     DispatchQueue.main.async {
+        testGuard()
+        testReview(a)
         testSurface()
         testPlacement()
         testHardware();testNetwork();testMetrics()
@@ -37,13 +39,14 @@ func verify(_ a:App) {
         precondition(s.status(lowSpace:10).page == .memory)
         s.m.pressure="Normal";s.d.free=7;s.d.total=100
         precondition(s.status(lowSpace:10).page == .disk && !s.status(lowSpace:5).warning)
+        a.security = guardFixture()
         a.listen()
         a.show()
         func hit(_ action:Action,_ view:Surface) {
             guard let b=view.buttons.first(where:{$0.command==action}) else { fatalError("Missing action") }
             b.performClick(nil)
         }
-        let all:[Page]=[.cpu,.memory,.battery,.disk,.network,.devices]
+        let all:[Page]=[.cpu,.memory,.battery,.disk,.network,.devices,.security]
         func visit(_ i:Int){
             let view=a.primary!.surface
             if i==0 {
@@ -61,7 +64,7 @@ func verify(_ a:App) {
                 for _ in 0..<100 {
                     autoreleasepool {a.show();a.select(.memory);a.dismiss()}
                 }
-                print("Passed six panels, ranking freeze, pause, back navigation, 100 panel lifecycles")
+                print("Passed seven panels, ranking freeze, pause, back navigation, 100 panel lifecycles")
                 exit(0)
             }
             if i>0 {hit(.back,view)}
