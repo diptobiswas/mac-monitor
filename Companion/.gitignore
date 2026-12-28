@@ -1,0 +1,12 @@
+Local.xcconfig
+Config/Info.plist
+Config/Widget.plist
+MacMonitorCompanion.xcodeproj/
+xcuserdata/
+*.sealed
+*.key
+*.enclave
+*.public
+*.der
+*.pem
+*.cer

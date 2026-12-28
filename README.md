@@ -1,8 +1,16 @@
 # Mac Monitor
 
+Watch your Mac from the menu bar or your iPhone.
+
+**New in 1.2.0** · [Mac Monitor for iPhone](Companion/) brings ten new Medium widget designs, tap-to-refresh and a live per-core dashboard to your local Wi-Fi network. [Build and pair the companion](Companion/#setup) · [Download source](https://github.com/diptobiswas/mac-monitor/archive/refs/tags/v1.2.0.zip)
+
+[![iPhone dashboard and three widget designs with sample readings](Companion/preview.jpg)](Companion/)
+
+## Mac menu bar app
+
 A native menu bar monitor for Apple silicon. The little laptop in the dashboard shows your last minute of CPU activity. Click its screen to see which apps are busy now, or open a gauge to investigate memory, storage or battery use.
 
-**New in [1.1.0](https://github.com/diptobiswas/mac-monitor/releases/tag/v1.1.0)** · Open the shield to investigate a new service, check an app’s signature or see what changed from your saved reference.
+**[1.1.0](https://github.com/diptobiswas/mac-monitor/releases/tag/v1.1.0)** · Open the shield to investigate a new service, check an app’s signature or see what changed from your saved reference.
 
 ![Security overview and review of a sample service listening on TCP port 8080](security.png)
 
@@ -28,14 +36,14 @@ The dashboard runs in its own process. When you close it, that process exits and
 
 [Performance measurements and comparison method](BENCHMARKS.md)
 
-## Try it
+## Build the menu bar app
 
-You’ll need an Apple silicon Mac running macOS 26 or later, with Xcode or Apple’s Command Line Tools and the macOS 26 SDK or newer. There are no third-party packages to install.
+You’ll need an Apple silicon Mac running macOS 26 or later, with Xcode or Apple’s Command Line Tools and the macOS 26 SDK or newer. The standalone Mac app requires no third-party packages. The optional [iPhone companion and reader](Companion/#setup) have separate installation steps.
 
-Download the [1.1.0 source ZIP](https://github.com/diptobiswas/mac-monitor/archive/refs/tags/v1.1.0.zip), unzip it and open Terminal in the extracted folder. Or get the same version with Git.
+Download the [1.2.0 source ZIP](https://github.com/diptobiswas/mac-monitor/archive/refs/tags/v1.2.0.zip), unzip it and open Terminal in the extracted folder. Or get the same version with Git.
 
 ```sh
-git clone --branch v1.1.0 --depth 1 https://github.com/diptobiswas/mac-monitor.git
+git clone --branch v1.2.0 --depth 1 https://github.com/diptobiswas/mac-monitor.git
 cd mac-monitor
 ```
 
